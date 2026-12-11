@@ -38,10 +38,23 @@ MEKFState MEKFState::identity() { return MEKFState(); }
 
 }  // namespace mekf
 
-mekf::MEKFState traits<mekf::MEKFState>::Retract(const mekf::MEKFState& xi,
-                                                 const TangentVector& delta) {
+mekf::MEKFState traits<mekf::MEKFState>::Retract(
+    const mekf::MEKFState& xi, const TangentVector& delta,
+    OptionalJacobian<dimension, dimension> H1,
+    OptionalJacobian<dimension, dimension> H2) {
+  Matrix3 rotationJacobian;
+  const Rot3 increment =
+      Rot3::Expmap(delta.head<3>(), H2 ? &rotationJacobian : nullptr);
+  if (H1) {
+    H1->setIdentity();
+    H1->block<3, 3>(0, 0) = increment.matrix().transpose();
+  }
+  if (H2) {
+    H2->setIdentity();
+    H2->block<3, 3>(0, 0) = rotationJacobian;
+  }
   mekf::MEKFState result;
-  result.R = xi.R * Rot3::Expmap(delta.segment<3>(0));
+  result.R = xi.R * increment;
   result.v = xi.v + delta.segment<3>(3);
   result.p = xi.p + delta.segment<3>(6);
   result.b_gyro = xi.b_gyro + delta.segment<3>(9);

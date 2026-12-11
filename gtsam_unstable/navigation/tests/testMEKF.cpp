@@ -12,6 +12,7 @@
 #include <gtsam/navigation/Scenario.h>
 #include <gtsam_unstable/navigation/MEKF.h>
 
+#include <cmath>
 #include <functional>
 
 using namespace gtsam::mekf;
@@ -21,7 +22,9 @@ static constexpr double kTol = 1e-9;
 
 // The filter is frame-agnostic -- gravity is a propagate() argument -- so these
 // tests pick a convention of their own: Z-up (ENU), gravity along -z.
-static const Eigen::Vector3d kTestGravity(0.0, 0.0, -9.81);
+static Eigen::Vector3d testGravity() {
+  return Eigen::Vector3d(0.0, 0.0, -9.81);
+}
 
 using Cov18 = MEKF::Covariance;
 using Cov3 = Eigen::Matrix<double, 3, 3>;
@@ -63,7 +66,7 @@ TEST(MEKF, PredictKeepsCovarianceSymmetricPSD) {
 
   Cov18 Qc = Cov18::Identity() * 1e-3;
   ekf.propagate(Eigen::Vector3d(0.05, -0.02, 0.1),
-                Eigen::Vector3d(0.0, 0.0, 9.81), kTestGravity, Qc, 0.01);
+                Eigen::Vector3d(0.0, 0.0, 9.81), testGravity(), Qc, 0.01);
 
   const Cov18 P = ekf.covariance();
   EXPECT(assert_equal((Matrix)P, (Matrix)P.transpose(), 1e-12));  // symmetric
@@ -80,9 +83,9 @@ TEST(MEKF, PredictMeanFollowsDynamics) {
 
   const Eigen::Vector3d omega(0.0, 0.0, 0.1), accel(0.0, 0.0, 0.0);
   const double dt = 1e-4;
-  ekf.propagate(omega, accel, kTestGravity, Cov18::Identity() * 1e-6, dt);
+  ekf.propagate(omega, accel, testGravity(), Cov18::Identity() * 1e-6, dt);
 
-  const Eigen::Vector3d g = kTestGravity;
+  const Eigen::Vector3d g = testGravity();
   const Rot3 R1 = R0 * Rot3::Expmap(omega * dt);
   const Eigen::Vector3d v1 = v0 + (R0 * accel + g) * dt;
   const Eigen::Vector3d p1 = p0 + v0 * dt;
@@ -97,7 +100,7 @@ TEST(MEKF, PredictInflatesCovariance) {
   MEKF ekf(MEKFState::identity(), Cov18::Identity() * 0.1);
   const double trace_before = ekf.covariance().trace();
   ekf.propagate(Eigen::Vector3d(0.01, 0.02, 0.03),
-                Eigen::Vector3d(0.0, 0.0, 9.81), kTestGravity,
+                Eigen::Vector3d(0.0, 0.0, 9.81), testGravity(),
                 Cov18::Identity() * 1e-2, 0.01);
   EXPECT(ekf.covariance().trace() > trace_before);
 }
@@ -124,8 +127,8 @@ TEST(MEKF, PropagateImuNoiseMatchesDiagonalQc) {
   Qc.block<3, 3>(12, 12) = nz.accel_rw.asDiagonal();
   Qc.block<3, 3>(15, 15) = nz.mag_bias_rw.asDiagonal();
 
-  f1.propagate(omega, accel, kTestGravity, nz, dt);
-  f2.propagate(omega, accel, kTestGravity, Qc, dt);
+  f1.propagate(omega, accel, testGravity(), nz, dt);
+  f2.propagate(omega, accel, testGravity(), Qc, dt);
 
   EXPECT(traits<MEKFState>::Equals(f1.state(), f2.state(), 1e-12));
   EXPECT(assert_equal((Matrix)f1.covariance(), (Matrix)f2.covariance(), 1e-9));
@@ -365,7 +368,7 @@ namespace mag_update {
 
 /// Reference field in the navigation frame: horizontal north and east parts
 /// and a steeper vertical part, as at mid latitudes (normalized units).
-const Eigen::Vector3d kField(0.4, 0.05, 0.9);
+Eigen::Vector3d referenceField() { return Eigen::Vector3d(0.4, 0.05, 0.9); }
 
 /// Prior with the attitude and magnetometer-bias variances set separately.
 Cov18 magSigma(double attitude_variance, double mag_bias_variance) {
@@ -373,19 +376,6 @@ Cov18 magSigma(double attitude_variance, double mag_bias_variance) {
   P0.block<3, 3>(0, 0) = attitude_variance * Cov3::Identity();
   P0.block<3, 3>(15, 15) = mag_bias_variance * Cov3::Identity();
   return P0;
-}
-
-// initialCovariance places the navigation block first and the magnetometer
-// bias last, uncorrelated.
-TEST(MEKF, InitialCovarianceIsBlockDiagonal) {
-  const MEKF::Covariance15 Sigma_nav = MEKF::Covariance15::Identity() * 0.3;
-  const Cov3 Sigma_mag = Cov3::Identity() * 0.7;
-  const Cov18 P0 = MEKF::initialCovariance(Sigma_nav, Sigma_mag);
-
-  EXPECT(assert_equal((Matrix)Sigma_nav, (Matrix)P0.topLeftCorner<15, 15>()));
-  EXPECT(assert_equal((Matrix)Sigma_mag, (Matrix)P0.block<3, 3>(15, 15)));
-  EXPECT(assert_equal((Matrix)Eigen::Matrix<double, 15, 3>::Zero(),
-                      (Matrix)P0.topRightCorner<15, 3>()));
 }
 
 // With the bias and the roll and pitch known (a level vehicle), a tight
@@ -399,7 +389,7 @@ TEST(MEKF, MagUpdateCorrectsHeadingWithKnownBias) {
   MEKF ekf(MEKFState::identity(), P0);
   const Rot3 R_true = Rot3::Rz(0.1);
 
-  ekf.updateMagnetometer(R_true.unrotate(kField), kField,
+  ekf.updateMagnetometer(R_true.unrotate(referenceField()), referenceField(),
                          1e-8 * Cov3::Identity());
 
   EXPECT(std::abs(ekf.attitude().yaw() - 0.1) < 1e-3);
@@ -412,7 +402,8 @@ TEST(MEKF, MagUpdateCorrectsBiasAtKnownAttitude) {
   MEKF ekf(MEKFState::identity(), magSigma(1e-12, 0.01));
   const Eigen::Vector3d bm_true(0.05, -0.03, 0.02);
 
-  ekf.updateMagnetometer(kField + bm_true, kField, 1e-8 * Cov3::Identity());
+  ekf.updateMagnetometer(referenceField() + bm_true, referenceField(),
+                         1e-8 * Cov3::Identity());
 
   EXPECT(veq(bm_true, ekf.biasMag(), 1e-5));
   EXPECT(ekf.attitude().equals(Rot3::Identity(), 1e-6));
@@ -433,18 +424,20 @@ TEST(MEKF, MagUpdateMatchesTheHandBuiltEkfUpdate) {
   P0(2, 4) = P0(4, 2) = 0.003;    // attitude-velocity correlation
   MEKF ekf(X0, P0);
 
-  const Eigen::Vector3d z_mag = Rot3::Rz(M_PI / 2 + 0.05).unrotate(kField) +
-                                Eigen::Vector3d(0.01, -0.02, 0);
+  const Eigen::Vector3d z_mag =
+      Rot3::Rz(M_PI / 2 + 0.05).unrotate(referenceField()) +
+      Eigen::Vector3d(0.01, -0.02, 0);
   const Cov3 R_mag = Eigen::Vector3d(1e-4, 4e-4, 9e-4).asDiagonal();
 
-  const Eigen::Vector3d nu = z_mag - MagnetometerOutput::predict(X0, kField);
+  const Eigen::Vector3d nu =
+      z_mag - MagnetometerOutput::predict(X0, referenceField());
   const Eigen::Matrix<double, 3, 18> H =
-      MagnetometerOutput::jacobian(X0, kField);
+      MagnetometerOutput::jacobian(X0, referenceField());
   const Eigen::Matrix<double, 18, 3> K =
       P0 * H.transpose() * (H * P0 * H.transpose() + R_mag).inverse();
   const Cov18 I_KH = Cov18::Identity() - K * H;
 
-  ekf.updateMagnetometer(z_mag, kField, R_mag);
+  ekf.updateMagnetometer(z_mag, referenceField(), R_mag);
 
   const Cov18 B = MEKF::resetJacobian(K * nu);
   const Cov18 joseph =
@@ -461,9 +454,9 @@ TEST(MEKF, MagUpdateMatchesTheHandBuiltEkfUpdate) {
 TEST(MEKF, MagUpdateOnlyCorrectsAttitudeAndMagBias) {
   MEKF ekf(MEKFState::identity(), Cov18::Identity() * 0.01);
 
-  ekf.updateMagnetometer(
-      Rot3::Rz(0.2).unrotate(kField) + Eigen::Vector3d(0.02, 0.0, -0.01),
-      kField, 1e-4 * Cov3::Identity());
+  ekf.updateMagnetometer(Rot3::Rz(0.2).unrotate(referenceField()) +
+                             Eigen::Vector3d(0.02, 0.0, -0.01),
+                         referenceField(), 1e-4 * Cov3::Identity());
 
   EXPECT(!ekf.attitude().equals(Rot3::Identity(), 1e-3));
   EXPECT(ekf.biasMag().norm() > 1e-3);
@@ -482,13 +475,13 @@ namespace decoupling {
 /// Propagate with every noise channel, including the bias random walk, and
 /// apply DVL, position and depth updates, but no magnetometer update.
 MEKF runWithoutMagUpdates(double mag_bias_variance) {
-  MEKF::Covariance15 Sigma_nav = MEKF::Covariance15::Identity() * 0.01;
-  Sigma_nav(0, 4) = Sigma_nav(4, 0) = 0.004;
-  MEKF ekf(
-      MEKFState(Rot3::Rz(M_PI / 2), Eigen::Vector3d::Zero(),
-                Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
-                Eigen::Vector3d::Zero()),
-      MEKF::initialCovariance(Sigma_nav, mag_bias_variance * Cov3::Identity()));
+  Cov18 P0 = Cov18::Identity() * 0.01;
+  P0(0, 4) = P0(4, 0) = 0.004;
+  P0.block<3, 3>(15, 15) = mag_bias_variance * Cov3::Identity();
+  MEKF ekf(MEKFState(Rot3::Rz(M_PI / 2), Eigen::Vector3d::Zero(),
+                     Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(),
+                     Eigen::Vector3d::Zero()),
+           P0);
 
   ImuNoise nz;
   nz.gyro = Eigen::Vector3d::Constant(2e-4);
@@ -498,7 +491,7 @@ MEKF runWithoutMagUpdates(double mag_bias_variance) {
   nz.mag_bias_rw = Eigen::Vector3d::Constant(1e-5);
   for (int step = 0; step < 20; ++step) {
     ekf.propagate(Eigen::Vector3d(0.05, -0.02, 0.2),
-                  Eigen::Vector3d(0.3, -0.1, 9.9), kTestGravity, nz, 0.05);
+                  Eigen::Vector3d(0.3, -0.1, 9.9), testGravity(), nz, 0.05);
   }
   ekf.updateDvl(Eigen::Vector3d(2.0, 0.1, -0.05), 1e-3 * Cov3::Identity());
   ekf.updatePosition(ekf.position() + Eigen::Vector3d(0.2, -0.1, 0.05),
@@ -558,7 +551,7 @@ HeadingResult runMagHeading60s(double yaw_rate,
   const double dt = 0.01, duration = 60.0;  // 100 Hz IMU, 60 s
   const int num_steps = static_cast<int>(duration / dt);
   const int aiding_decim = 10;  // 10 Hz DVL and magnetometer
-  const Eigen::Vector3d g = kTestGravity;
+  const Eigen::Vector3d g = testGravity();
 
   // True initial state with the heading rotated by the initial error, bias
   // estimate zero.
@@ -567,14 +560,15 @@ HeadingResult runMagHeading60s(double yaw_rate,
                      gt0.velocity(), gt0.position(), Eigen::Vector3d::Zero(),
                      Eigen::Vector3d::Zero());
 
-  MEKF::Covariance15 Sigma_nav = MEKF::Covariance15::Zero();
-  Sigma_nav.block<3, 3>(0, 0) =
-      Eigen::Vector3d(1e-4, 1e-4, 0.09).asDiagonal();       // attitude
-  Sigma_nav.block<3, 3>(3, 3) = Cov3::Identity() * 1e-1;    // velocity
-  Sigma_nav.block<3, 3>(6, 6) = Cov3::Identity() * 1e-2;    // position
-  Sigma_nav.block<3, 3>(9, 9) = Cov3::Identity() * 1e-8;    // gyro bias
-  Sigma_nav.block<3, 3>(12, 12) = Cov3::Identity() * 1e-6;  // accel bias
-  MEKF ekf(X0, MEKF::initialCovariance(Sigma_nav, Cov3::Identity() * 1e-2));
+  Cov18 P0 = Cov18::Zero();
+  P0.block<3, 3>(0, 0) =
+      Eigen::Vector3d(1e-4, 1e-4, 0.09).asDiagonal();  // attitude
+  P0.block<3, 3>(3, 3) = Cov3::Identity() * 1e-1;      // velocity
+  P0.block<3, 3>(6, 6) = Cov3::Identity() * 1e-2;      // position
+  P0.block<3, 3>(9, 9) = Cov3::Identity() * 1e-8;      // gyro bias
+  P0.block<3, 3>(12, 12) = Cov3::Identity() * 1e-6;    // accel bias
+  P0.block<3, 3>(15, 15) = Cov3::Identity() * 1e-2;    // mag bias
+  MEKF ekf(X0, P0);
 
   ImuNoise noise;
   noise.gyro = Eigen::Vector3d::Constant(1e-8);
@@ -675,7 +669,7 @@ TEST(MEKF, AccelNoiseIsRotatedIntoNavigationFrame) {
   ImuNoise noise;
   noise.accel = Eigen::Vector3d(1e-2, 1e-4, 1e-6);
   const double dt = 0.1;
-  ekf.propagate(Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), kTestGravity,
+  ekf.propagate(Eigen::Vector3d::Zero(), Eigen::Vector3d::Zero(), testGravity(),
                 noise, dt);
 
   const Cov3 expected = Eigen::Vector3d(1e-4, 1e-2, 1e-6).asDiagonal() * dt;
@@ -733,8 +727,7 @@ TEST(MEKF, ResetJacobianMatchesNumericalDerivative) {
       assert_equal((Matrix)numerical, (Matrix)MEKF::resetJacobian(eta), 1e-8));
 }
 
-/// One measurement update from rotatedState() and correlatedPrior(), run by the
-/// filter and, with the reset skipped, by the base ManifoldEKF.
+/// Compare a filter update with an independent Joseph covariance and H2 reset.
 struct ResetCheck {
   bool same_state;      // both reach the same corrected estimate
   Vector18 eta;         // the correction the update applied
@@ -743,34 +736,35 @@ struct ResetCheck {
   Cov18 filtered;       // the covariance the filter ships
 };
 
-ResetCheck resetCheck(
-    const std::function<void(MEKF&)>& update,
-    const std::function<void(gtsam::ManifoldEKF<MEKFState>&)>& baseUpdate) {
+ResetCheck resetCheck(const std::function<void(MEKF&)>& update,
+                      const Vector& prediction, const Matrix& H,
+                      const Vector& z, const Matrix& R) {
   const MEKFState X0 = rotatedState();
-  MEKF ekf(X0, correlatedPrior());
-  update(ekf);
-  gtsam::ManifoldEKF<MEKFState> base(X0, correlatedPrior());
-  baseUpdate(base);
-
-  const Vector18 eta = traits<MEKFState>::Local(X0, base.state());
+  const Cov18 prior = correlatedPrior();
+  const Matrix gain =
+      prior * H.transpose() * (H * prior * H.transpose() + R).inverse();
+  const Vector18 eta = gain * (z - prediction);
+  const MEKFState corrected = traits<MEKFState>::Retract(X0, eta);
+  const Cov18 residualJacobian = Cov18::Identity() - gain * H;
+  const Cov18 posterior =
+      residualJacobian * prior * residualJacobian.transpose() +
+      gain * R * gain.transpose();
   const Cov18 B = MEKF::resetJacobian(eta);
-  return {traits<MEKFState>::Equals(base.state(), ekf.state(), 1e-12), eta,
-          base.covariance(), B * base.covariance() * B.transpose(),
-          ekf.covariance()};
+  MEKF ekf(X0, prior);
+  update(ekf);
+  return {traits<MEKFState>::Equals(corrected, ekf.state(), 1e-12), eta,
+          posterior, B * posterior * B.transpose(), ekf.covariance()};
 }
 
 // A position update transports the Joseph-updated covariance by the reset
-// Jacobian of the applied correction, unlike the untransported base update.
+// Jacobian of the applied correction, exactly once.
 TEST(MEKF, PositionUpdateAppliesCovarianceReset) {
   const Eigen::Vector3d fix(1.6, 1.5, -2.6);
   const Cov3 R_pos = Cov3::Identity() * 0.01;
   const ResetCheck c =
       resetCheck([&](MEKF& ekf) { ekf.updatePosition(fix, R_pos); },
-                 [&](gtsam::ManifoldEKF<MEKFState>& base) {
-                   base.updateWithVector(PositionOutput::predict(base.state()),
-                                         PositionOutput::jacobian(), fix, R_pos,
-                                         /*performReset=*/false);
-                 });
+                 PositionOutput::predict(rotatedState()),
+                 PositionOutput::jacobian(), fix, R_pos);
 
   EXPECT(c.same_state);
   EXPECT(c.eta.head<3>().norm() > 1e-3);  // the fix corrected attitude
@@ -782,13 +776,10 @@ TEST(MEKF, PositionUpdateAppliesCovarianceReset) {
 TEST(MEKF, DvlUpdateAppliesCovarianceReset) {
   const Eigen::Vector3d z_dvl(0.8, -0.5, 0.3);
   const Cov3 R_dvl = Cov3::Identity() * 0.01;
-  const ResetCheck c = resetCheck(
-      [&](MEKF& ekf) { ekf.updateDvl(z_dvl, R_dvl); },
-      [&](gtsam::ManifoldEKF<MEKFState>& base) {
-        base.updateWithVector(BodyVelocityOutput::predict(base.state()),
-                              BodyVelocityOutput::jacobian(base.state()), z_dvl,
-                              R_dvl, /*performReset=*/false);
-      });
+  const ResetCheck c =
+      resetCheck([&](MEKF& ekf) { ekf.updateDvl(z_dvl, R_dvl); },
+                 BodyVelocityOutput::predict(rotatedState()),
+                 BodyVelocityOutput::jacobian(rotatedState()), z_dvl, R_dvl);
 
   EXPECT(c.same_state);
   EXPECT(c.eta.head<3>().norm() > 1e-3);
@@ -796,24 +787,17 @@ TEST(MEKF, DvlUpdateAppliesCovarianceReset) {
   EXPECT((c.untransported - c.filtered).norm() > 1e-6);
 }
 
-// The depth update, a pseudo-position update, applies the same reset.
+// The scalar depth update applies the same reset. The pseudo-position depth
+// update is checked against updatePosition separately, away from this 1e-12
+// comparison and its 1e6-to-1e-2 spread of noise variances.
 TEST(MEKF, DepthUpdateAppliesCovarianceReset) {
   const double z_depth = -2.6;
   MEKF::Covariance1 R_depth;
   R_depth(0, 0) = 0.01;
-  const ResetCheck c = resetCheck(
-      [&](MEKF& ekf) { ekf.updateDepth(z_depth, R_depth); },
-      [&](gtsam::ManifoldEKF<MEKFState>& base) {
-        Eigen::Vector3d pseudo_position = base.state().p;
-        pseudo_position.z() = z_depth;
-        const Cov3 R_pseudo =
-            Eigen::Vector3d(MEKF::kDefaultHorizontalVariance,
-                            MEKF::kDefaultHorizontalVariance, R_depth(0, 0))
-                .asDiagonal();
-        base.updateWithVector(PositionOutput::predict(base.state()),
-                              PositionOutput::jacobian(), pseudo_position,
-                              R_pseudo, /*performReset=*/false);
-      });
+  const ResetCheck c =
+      resetCheck([&](MEKF& ekf) { ekf.updateDepthDirect(z_depth, R_depth); },
+                 Vector1{DepthOutput::predict(rotatedState())},
+                 DepthOutput::jacobian(), Vector1{z_depth}, R_depth);
 
   EXPECT(c.same_state);
   EXPECT(c.eta.head<3>().norm() > 1e-3);
@@ -828,11 +812,8 @@ TEST(MEKF, MagUpdateAppliesCovarianceReset) {
   const Cov3 R_mag = Cov3::Identity() * 1e-3;
   const ResetCheck c = resetCheck(
       [&](MEKF& ekf) { ekf.updateMagnetometer(z_mag, field, R_mag); },
-      [&](gtsam::ManifoldEKF<MEKFState>& base) {
-        base.updateWithVector(MagnetometerOutput::predict(base.state(), field),
-                              MagnetometerOutput::jacobian(base.state(), field),
-                              z_mag, R_mag, /*performReset=*/false);
-      });
+      MagnetometerOutput::predict(rotatedState(), field),
+      MagnetometerOutput::jacobian(rotatedState(), field), z_mag, R_mag);
 
   EXPECT(c.same_state);
   EXPECT(c.eta.head<3>().norm() > 1e-3);
@@ -841,6 +822,54 @@ TEST(MEKF, MagUpdateAppliesCovarianceReset) {
 }
 
 }  // namespace covariance_reset
+/* ************************************************************************* */
+
+/* ************************************************************************* */
+namespace initial_covariance {
+
+using Vector18 = MEKFState::TangentVector;
+
+// Dense, anisotropic prior sigma_i sigma_j 0.5^|i-j|: with cross-covariances
+// between every pair of blocks, each block of J, including the sign of the bias
+// columns, shows up in J Sigma J^T.
+Cov18 densePrior() {
+  Cov18 Sigma;
+  for (int i = 0; i < 18; ++i) {
+    for (int j = 0; j < 18; ++j) {
+      Sigma(i, j) = 0.01 * (1.0 + 0.2 * i) * (1.0 + 0.2 * j) *
+                    std::pow(0.5, std::abs(i - j));
+    }
+  }
+  return Sigma;
+}
+
+// The truth at navigation error d from X0: R = Exp(dtheta) R0, v = v0 + dv,
+// p = p0 + dp, b = b0 + db.
+MEKFState perturb(const MEKFState& X0, const Vector18& d) {
+  return MEKFState(Rot3::Expmap(d.segment<3>(0)) * X0.R, X0.v + d.segment<3>(3),
+                   X0.p + d.segment<3>(6), X0.b_gyro + d.segment<3>(9),
+                   X0.b_accel + d.segment<3>(12), X0.b_mag + d.segment<3>(15));
+}
+
+// initialCovariance is J Sigma J^T for J the derivative of Local(X0, X) with
+// respect to the navigation error: the world-frame attitude error becomes the
+// MEKF's body-frame one at a rotated estimate.
+TEST(MEKF, InitialCovarianceTransportsNavigationErrors) {
+  const MEKFState X0(
+      Rot3::RzRyRx(0.3, -0.4, 1.9), Eigen::Vector3d(1.0, -0.7, 0.2),
+      Eigen::Vector3d(5.0, 3.0, -2.0), Eigen::Vector3d(0.2, -0.3, 0.15),
+      Eigen::Vector3d(0.5, -0.4, 0.3), Eigen::Vector3d(0.3, -0.2, 0.25));
+  const std::function<Vector18(const Vector18&)> local =
+      [&](const Vector18& d) {
+        return traits<MEKFState>::Local(X0, perturb(X0, d));
+      };
+  const Cov18 J =
+      numericalDerivative11<Vector18, Vector18>(local, Vector18::Zero());
+  EXPECT(assert_equal((Matrix)(J * densePrior() * J.transpose()),
+                      (Matrix)MEKF::initialCovariance(X0, densePrior()), 1e-8));
+}
+
+}  // namespace initial_covariance
 /* ************************************************************************* */
 
 /* ************************************************************************* */

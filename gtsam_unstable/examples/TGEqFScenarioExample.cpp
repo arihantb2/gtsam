@@ -62,9 +62,10 @@ class ScenarioAdapter {
 
   /// Pin the origin xi0 at the manifold identity, so the error dynamics are
   /// always linearized about the same point, and carry the perturbed initial
-  /// belief in the group element: phi(X0, xi0) is that belief. P0 covers the
-  /// physical state only; TGEqF::initialCovariance() places its navigation
-  /// and magnetometer-bias blocks around the virtual-bias block.
+  /// belief in the group element: phi(X0, xi0) is that belief. P0 is over the
+  /// harness's physical navigation errors; TGEqF::initialCovariance()
+  /// expresses it in State's chart at that belief and adds the virtual-bias
+  /// block.
   Filter makeFilter(const imu_scenarios::InitialEstimate& initial,
                     const imu_scenarios::PhysicalStateCovariance& P0) const {
     Eigen::Matrix<double, 3, 2> vp;
@@ -77,8 +78,7 @@ class ScenarioAdapter {
     // b_v stays zero: the virtual bias has no physical truth to perturb.
     xi_hat0.bm = initial.bias_mag;
     Filter filter(phiInverse(State::identity(), xi_hat0),
-                  Filter::initialCovariance(P0.topLeftCorner<15, 15>(),
-                                            P0.bottomRightCorner<3, 3>()));
+                  Filter::initialCovariance(xi_hat0, P0));
     filter.setResetStep(reset_step_);
     filter.setDvlJacobian(dvl_c0_ ? Filter::DvlJacobian::C0
                                   : Filter::DvlJacobian::Cstar);

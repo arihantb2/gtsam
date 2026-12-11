@@ -20,7 +20,7 @@ namespace fixture {
 constexpr double kTol = 1e-9;
 
 /// Reference field in the navigation frame (normalized units).
-const Eigen::Vector3d kField(0.4, 0.05, 0.9);
+Eigen::Vector3d referenceField() { return Eigen::Vector3d(0.4, 0.05, 0.9); }
 
 bool veq(const Eigen::Vector3d& a, const Eigen::Vector3d& b,
          double tol = kTol) {
@@ -48,15 +48,16 @@ namespace predict {
 // the hard-iron bias.
 TEST(MEKFMagnetometerOutput, PredictReturnsBiasedBodyField) {
   const MEKFState X = fixture::exampleState();
-  EXPECT(fixture::veq(X.R.unrotate(fixture::kField) + X.b_mag,
-                      MagnetometerOutput::predict(X, fixture::kField)));
+  EXPECT(
+      fixture::veq(X.R.unrotate(fixture::referenceField()) + X.b_mag,
+                   MagnetometerOutput::predict(X, fixture::referenceField())));
 }
 
 // At the identity attitude with no bias the reading is the reference field.
 TEST(MEKFMagnetometerOutput, PredictAtIdentityIsTheField) {
-  EXPECT(fixture::veq(
-      fixture::kField,
-      MagnetometerOutput::predict(MEKFState::identity(), fixture::kField)));
+  EXPECT(fixture::veq(fixture::referenceField(),
+                      MagnetometerOutput::predict(MEKFState::identity(),
+                                                  fixture::referenceField())));
 }
 
 }  // namespace predict
@@ -69,10 +70,11 @@ namespace jacobian {
 TEST(MEKFMagnetometerOutput, JacobianStructure) {
   const MEKFState X = fixture::exampleState();
   const Eigen::Matrix<double, 3, 18> H =
-      MagnetometerOutput::jacobian(X, fixture::kField);
+      MagnetometerOutput::jacobian(X, fixture::referenceField());
 
   Eigen::Matrix<double, 3, 18> expected = Eigen::Matrix<double, 3, 18>::Zero();
-  expected.block<3, 3>(0, 0) = skewSymmetric(X.R.unrotate(fixture::kField));
+  expected.block<3, 3>(0, 0) =
+      skewSymmetric(X.R.unrotate(fixture::referenceField()));
   expected.block<3, 3>(0, 15) = Eigen::Matrix3d::Identity();
   EXPECT(fixture::meq(H, expected));
 }
@@ -81,12 +83,12 @@ TEST(MEKFMagnetometerOutput, JacobianStructure) {
 TEST(MEKFMagnetometerOutput, JacobianMatchesFiniteDifference) {
   const MEKFState X = fixture::exampleState();
   const Eigen::Matrix<double, 3, 18> H =
-      MagnetometerOutput::jacobian(X, fixture::kField);
+      MagnetometerOutput::jacobian(X, fixture::referenceField());
 
   const Eigen::Matrix<double, 3, 18> Hfd =
       numericalDerivative11<Eigen::Vector3d, MEKFState>(
           [](const MEKFState& x) {
-            return MagnetometerOutput::predict(x, fixture::kField);
+            return MagnetometerOutput::predict(x, fixture::referenceField());
           },
           X);
   EXPECT(fixture::meq(H, Hfd, 1e-6));
@@ -97,8 +99,8 @@ TEST(MEKFMagnetometerOutput, JacobianMatchesFiniteDifference) {
 TEST(MEKFMagnetometerOutput, AttitudeBlockIsBlindToRotationAboutTheField) {
   const MEKFState X = fixture::exampleState();
   const Eigen::Matrix<double, 3, 18> H =
-      MagnetometerOutput::jacobian(X, fixture::kField);
-  const Eigen::Vector3d field_body = X.R.unrotate(fixture::kField);
+      MagnetometerOutput::jacobian(X, fixture::referenceField());
+  const Eigen::Vector3d field_body = X.R.unrotate(fixture::referenceField());
 
   EXPECT(fixture::veq(Eigen::Vector3d::Zero(), H.leftCols<3>() * field_body));
   EXPECT((H.leftCols<3>() * X.R.unrotate(Eigen::Vector3d::UnitZ())).norm() >

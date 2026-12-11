@@ -18,7 +18,7 @@ constexpr double kTol = 1e-9;
 constexpr double kTolL = 1e-7;
 
 /// Reference field in the global frame (normalized units).
-const Eigen::Vector3d kField(0.4, 0.05, 0.9);
+Eigen::Vector3d referenceField() { return Eigen::Vector3d(0.4, 0.05, 0.9); }
 
 bool veq(const Eigen::Vector3d& a, const Eigen::Vector3d& b,
          double tol = kTol) {
@@ -52,9 +52,10 @@ namespace outputAction {
 // h(xi) = R^T (m - gamma_m) is the biased body-frame reading R^T m + b_m.
 TEST(MagnetometerOutput, PredictIsTheBiasedBodyField) {
   const TwoFrameGroup xi = fixture::makeState();
-  EXPECT(fixture::veq(xi.R.unrotate(fixture::kField) + xi.biasMag(),
-                      MagnetometerOutput::predict(xi, fixture::kField),
-                      fixture::kTolL));
+  EXPECT(
+      fixture::veq(xi.R.unrotate(fixture::referenceField()) + xi.biasMag(),
+                   MagnetometerOutput::predict(xi, fixture::referenceField()),
+                   fixture::kTolL));
 }
 
 // rho is a right action on the output space: rho_I = id and
@@ -77,10 +78,11 @@ TEST(MagnetometerOutput, OutputEquivariance) {
   const TwoFrameGroup xi = fixture::makeState();
   const TwoFrameGroup X = fixture::makeX();
 
-  EXPECT(fixture::veq(MagnetometerOutput::predict(phi(X, xi), fixture::kField),
-                      MagnetometerOutput::outputAction(
-                          X, MagnetometerOutput::predict(xi, fixture::kField)),
-                      fixture::kTolL));
+  EXPECT(fixture::veq(
+      MagnetometerOutput::predict(phi(X, xi), fixture::referenceField()),
+      MagnetometerOutput::outputAction(
+          X, MagnetometerOutput::predict(xi, fixture::referenceField())),
+      fixture::kTolL));
 }
 
 }  // namespace outputAction
@@ -93,9 +95,9 @@ namespace output_matrix {
 TEST(MagnetometerOutput, C0Structure) {
   const TwoFrameGroup xi = fixture::makeState();
   const Eigen::Vector3d y_hat =
-      MagnetometerOutput::predict(xi, fixture::kField);
+      MagnetometerOutput::predict(xi, fixture::referenceField());
   const Eigen::Matrix<double, 3, 18> C =
-      MagnetometerOutput::jacobian(xi, fixture::kField);
+      MagnetometerOutput::jacobian(xi, fixture::referenceField());
 
   Eigen::Matrix<double, 3, 18> expected = Eigen::Matrix<double, 3, 18>::Zero();
   expected.block<3, 3>(0, 0) = skewSymmetric(y_hat);
@@ -110,12 +112,13 @@ TEST(MagnetometerOutput, C0MatchesFiniteDifference) {
   const Eigen::Matrix<double, 3, 18> C_num =
       numericalDerivative11<Eigen::Vector3d, TwoFrameGroup>(
           [](const TwoFrameGroup& x) {
-            return MagnetometerOutput::predict(x, fixture::kField);
+            return MagnetometerOutput::predict(x, fixture::referenceField());
           },
           xi);
 
-  EXPECT(fixture::meq(MagnetometerOutput::jacobian(xi, fixture::kField), C_num,
-                      1e-6));
+  EXPECT(
+      fixture::meq(MagnetometerOutput::jacobian(xi, fixture::referenceField()),
+                   C_num, 1e-6));
 }
 
 // The attitude block y_hat^ annihilates the predicted body-frame field: the
@@ -123,9 +126,9 @@ TEST(MagnetometerOutput, C0MatchesFiniteDifference) {
 TEST(MagnetometerOutput, AttitudeBlockIsBlindToRotationAboutTheField) {
   const TwoFrameGroup xi = fixture::makeState();
   const Eigen::Vector3d y_hat =
-      MagnetometerOutput::predict(xi, fixture::kField);
+      MagnetometerOutput::predict(xi, fixture::referenceField());
   const Eigen::Matrix<double, 3, 18> C =
-      MagnetometerOutput::jacobian(xi, fixture::kField);
+      MagnetometerOutput::jacobian(xi, fixture::referenceField());
 
   EXPECT(fixture::veq(Eigen::Vector3d::Zero(), C.leftCols<3>() * y_hat));
   EXPECT((C.leftCols<3>() * xi.R.unrotate(Eigen::Vector3d::UnitZ())).norm() >

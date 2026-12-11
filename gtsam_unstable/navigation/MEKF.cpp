@@ -20,8 +20,7 @@
  *   p+ = p + v dt
  * F: finite-diff of discrete map in local coords, re-evaluated each step.
  *
- * Attitude correction via Retract, followed by the posterior-mean covariance
- * reset P <- B P B^T, B = resetJacobian(eta).
+ * Measurement correction and posterior covariance recentering use ManifoldEKF.
  */
 
 #include <gtsam/base/Matrix.h>
@@ -104,12 +103,11 @@ MagnetometerOutput::Jacobian MagnetometerOutput::jacobian(const MEKFState& X,
 
 MEKF::MEKF(const MEKFState& X0, const Covariance& P0) : Base(X0, P0) {}
 
-MEKF::Covariance MEKF::initialCovariance(const Covariance15& Sigma_nav,
-                                         const Covariance3& Sigma_mag_bias) {
-  Covariance P0 = Covariance::Zero();
-  P0.topLeftCorner<15, 15>() = Sigma_nav;
-  P0.block<3, 3>(15, 15) = Sigma_mag_bias;
-  return P0;
+MEKF::Covariance MEKF::initialCovariance(const MEKFState& X0,
+                                         const Covariance& Sigma_navigation) {
+  Jacobian J = Jacobian::Identity();
+  J.block<3, 3>(0, 0) = X0.R.matrix().transpose();
+  return J * Sigma_navigation * J.transpose();
 }
 
 void MEKF::propagate(const Vector3& omega, const Vector3& accel,
@@ -139,14 +137,14 @@ void MEKF::propagate(const Vector3& omega, const Vector3& accel,
 void MEKF::updatePosition(const Vector3& pi, const Covariance3& R_pos) {
   const Vector3 prediction = PositionOutput::predict(this->state());
   const PositionOutput::Jacobian H = PositionOutput::jacobian();
-  updateWithReset(prediction, H, pi, R_pos);
+  updateWithVector(prediction, H, pi, R_pos);
 }
 
 void MEKF::updateDvl(const Vector3& z_dvl, const Covariance3& R_dvl) {
   const Vector3 prediction = BodyVelocityOutput::predict(this->state());
   const BodyVelocityOutput::Jacobian H =
       BodyVelocityOutput::jacobian(this->state());
-  updateWithReset(prediction, H, z_dvl, R_dvl);
+  updateWithVector(prediction, H, z_dvl, R_dvl);
 }
 
 void MEKF::updateDepth(double z_depth, const Covariance1& R_depth,
@@ -165,7 +163,7 @@ void MEKF::updateDepth(double z_depth, const Covariance1& R_depth,
 void MEKF::updateDepthDirect(double z_depth, const Covariance1& R_depth) {
   const Vector1 prediction{DepthOutput::predict(this->state())};
   const Vector1 z{z_depth};
-  updateWithReset(prediction, DepthOutput::jacobian(), z, R_depth);
+  updateWithVector(prediction, DepthOutput::jacobian(), z, R_depth);
 }
 
 void MEKF::updateMagnetometer(const Vector3& z_mag, const Vector3& m,
@@ -173,24 +171,13 @@ void MEKF::updateMagnetometer(const Vector3& z_mag, const Vector3& m,
   const Vector3 prediction = MagnetometerOutput::predict(this->state(), m);
   const MagnetometerOutput::Jacobian H =
       MagnetometerOutput::jacobian(this->state(), m);
-  updateWithReset(prediction, H, z_mag, R_mag);
+  updateWithVector(prediction, H, z_mag, R_mag);
 }
 
 MEKF::Jacobian MEKF::resetJacobian(const TangentVector& eta) {
   Jacobian B = Jacobian::Identity();
   B.block<3, 3>(0, 0) = gtsam::Rot3::ExpmapDerivative(eta.head<3>());
   return B;
-}
-
-void MEKF::updateWithReset(const gtsam::Vector& prediction,
-                           const gtsam::Matrix& H, const gtsam::Vector& z,
-                           const gtsam::Matrix& R) {
-  const MEKFState prior = this->state();
-  this->updateWithVector(prediction, H, z, R, /*performReset=*/false);
-  const TangentVector eta =
-      gtsam::traits<MEKFState>::Local(prior, this->state());
-  const Jacobian B = resetJacobian(eta);
-  this->P_ = B * this->P_ * B.transpose();
 }
 
 MEKF::TangentVector MEKF::errorStateVector(const MEKFState& X_true) const {

@@ -16,6 +16,7 @@
 #include <gtsam_unstable/navigation/TGEqF.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <utility>
@@ -30,7 +31,7 @@ constexpr double kTol = 1e-6;
 
 using Vector21 = State::TangentVector;
 
-const Vector3 kGravity(0.0, 0.0, -9.81);
+Vector3 testGravity() { return Vector3(0.0, 0.0, -9.81); }
 
 bool veq(const Vector3& a, const Vector3& b, double tol = kTol) {
   return assert_equal((Vector)a, (Vector)b, tol);
@@ -166,7 +167,7 @@ IntegrationResult runIntegrationComparison() {
   Input u;
   u.w = Vector3(0.7, -0.4, 1.1);
   u.a = Vector3(1.5, -0.8, 0.6);
-  u.g_vec = fixture::kGravity;
+  u.g_vec = fixture::testGravity();
   u.v = Vector3::Zero();
   u.tau_w = Vector3::Zero();
   u.tau_a = Vector3::Zero();
@@ -231,8 +232,8 @@ TEST(TGEqF, PropagateIntegratesPosition) {
 
   const double dt = 0.01;
   const Vector3 p_before = filter.position();
-  filter.propagate(Vector3::Zero(), -fixture::kGravity, fixture::kGravity,
-                   fixture::defaultQc(), dt);
+  filter.propagate(Vector3::Zero(), -fixture::testGravity(),
+                   fixture::testGravity(), fixture::defaultQc(), dt);
 
   EXPECT(fixture::veq(filter.position() - p_before, xi0.T.x(0) * dt, 1e-4));
 }
@@ -248,13 +249,13 @@ TEST(TGEqF, PropagateFeedsZeroVirtualInput) {
   const double dt = 0.05;
 
   TGEqF via_propagate(xi_ref, fixture::defaultSigma());
-  via_propagate.propagate(omega, accel, fixture::kGravity, fixture::defaultQc(),
-                          dt);
+  via_propagate.propagate(omega, accel, fixture::testGravity(),
+                          fixture::defaultQc(), dt);
 
   Input u;
   u.w = omega;
   u.a = accel;
-  u.g_vec = fixture::kGravity;
+  u.g_vec = fixture::testGravity();
   TGEqF via_lift(xi_ref, fixture::defaultSigma());
   via_lift.predict<1>(Lift(u), InputOrbit(u), fixture::defaultQc(), dt);
 
@@ -697,7 +698,7 @@ TEST(TGEqF, ErrorDynamicsHaveTheMagBiasBlockRow) {
   Input u;
   u.w = Vector3(0.1, -0.05, 0.3);
   u.a = Vector3(0.3, 0.2, 9.6);
-  u.g_vec = fixture::kGravity;
+  u.g_vec = fixture::testGravity();
 
   const Eigen::Matrix<double, 21, 21> A =
       filter.computeErrorDynamicsMatrix<Lift>(InputOrbit(u));
@@ -730,7 +731,7 @@ TEST(TGEqF, InputNoiseCovMatchesTheNumericalLiftDifferential) {
   Input u;
   u.w = omega;
   u.a = accel;
-  u.g_vec = fixture::kGravity;
+  u.g_vec = fixture::testGravity();
   const auto lambda_origin = [&](const Input& uu) {
     return Eigen::Matrix<double, 21, 1>(Dphi0 *
                                         Lift(InputOrbit(uu)(Xhat_inv))(xi_ref));
@@ -789,12 +790,12 @@ TEST(TGEqF, PropagateWithImuNoiseDelegatesToInputNoiseCov) {
 
   TGEqF via_noise(State::identity(), fixture::defaultSigma());
   const double trace_before = via_noise.errorCovariance().trace();
-  via_noise.propagate(omega, accel, fixture::kGravity, nz, dt);
+  via_noise.propagate(omega, accel, fixture::testGravity(), nz, dt);
   EXPECT(via_noise.errorCovariance().trace() > trace_before);
 
   TGEqF via_qc(State::identity(), fixture::defaultSigma());
-  via_qc.propagate(omega, accel, fixture::kGravity, via_qc.inputNoiseCov(nz),
-                   dt);
+  via_qc.propagate(omega, accel, fixture::testGravity(),
+                   via_qc.inputNoiseCov(nz), dt);
 
   EXPECT(assert_equal(via_qc.errorCovariance(), via_noise.errorCovariance(),
                       1e-10));
@@ -946,7 +947,7 @@ namespace mag_update {
 
 /// Reference field in the global frame: horizontal north and east parts and
 /// a steeper downward part, as at mid latitudes (normalized units).
-const Vector3 kField(0.4, 0.05, 0.9);
+Vector3 referenceField() { return Vector3(0.4, 0.05, 0.9); }
 
 /// Prior with the attitude and magnetometer-bias variances set separately.
 TGEqF::Covariance21 magSigma(double attitude_variance,
@@ -968,7 +969,7 @@ TEST(TGEqF, MagUpdateCorrectsHeadingWithKnownBias) {
   TGEqF filter(State::identity(), Sigma0);
   const Rot3 R_true = Rot3::Rz(0.1);
 
-  filter.updateMagnetometer(R_true.unrotate(kField), kField,
+  filter.updateMagnetometer(R_true.unrotate(referenceField()), referenceField(),
                             1e-8 * TGEqF::Covariance3::Identity());
 
   EXPECT(std::abs(filter.attitude().yaw() - 0.1) < 1e-3);
@@ -981,7 +982,7 @@ TEST(TGEqF, MagUpdateCorrectsBiasAtKnownAttitude) {
   TGEqF filter(State::identity(), magSigma(1e-12, 0.01));
   const Vector3 bm_true(0.05, -0.03, 0.02);
 
-  filter.updateMagnetometer(kField + bm_true, kField,
+  filter.updateMagnetometer(referenceField() + bm_true, referenceField(),
                             1e-8 * TGEqF::Covariance3::Identity());
 
   EXPECT(fixture::veq(bm_true, filter.biasMag(), 1e-5));
@@ -998,8 +999,8 @@ TEST(TGEqF, MagUpdateMatchesTheHandBuiltEqFUpdate) {
   TGEqF filter(xi_ref, fixture::anisotropicSigma(), fixture::rotatedX0());
   filter.setResetStep(false);
 
-  const Vector3 z_mag =
-      Rot3::Rz(M_PI / 2 + 0.05).unrotate(kField) + Vector3(0.01, -0.02, 0.0);
+  const Vector3 z_mag = Rot3::Rz(M_PI / 2 + 0.05).unrotate(referenceField()) +
+                        Vector3(0.01, -0.02, 0.0);
   const TGEqF::Covariance3 R_mag =
       Vector3(1e-4, 4e-4, 9e-4).asDiagonal().toDenseMatrix();
 
@@ -1007,16 +1008,16 @@ TEST(TGEqF, MagUpdateMatchesTheHandBuiltEqFUpdate) {
   const TGEqF::Covariance21 P = filter.errorCovariance();
   const Matrix3 R_hat = filter.attitude().matrix();
   const Vector3 iota =
-      MagnetometerMeasurement::inverseOutputAction(X, z_mag) - kField;
-  const Eigen::Matrix<double, 3, 21> C =
-      MagnetometerMeasurement::jacobianCstar(xi_ref, X, kField, z_mag);
+      MagnetometerMeasurement::inverseOutputAction(X, z_mag) - referenceField();
+  const Eigen::Matrix<double, 3, 21> C = MagnetometerMeasurement::jacobianCstar(
+      xi_ref, X, referenceField(), z_mag);
   const Matrix3 R_eff = R_hat * R_mag * R_hat.transpose();
   const Eigen::Matrix<double, 21, 3> K =
       P * C.transpose() * (C * P * C.transpose() + R_eff).inverse();
   const Eigen::Matrix<double, 21, 21> I_KC =
       Eigen::Matrix<double, 21, 21>::Identity() - K * C;
 
-  filter.updateMagnetometer(z_mag, kField, R_mag);
+  filter.updateMagnetometer(z_mag, referenceField(), R_mag);
 
   EXPECT(traits<TGMagElement>::Equals(TGMagElement::Expmap(K * iota) * X,
                                       filter.groupEstimate(), 1e-9));
@@ -1031,8 +1032,8 @@ TEST(TGEqF, MagUpdateOnlyCorrectsAttitudeAndMagBias) {
   TGEqF filter(State::identity(), fixture::defaultSigma());
 
   filter.updateMagnetometer(
-      Rot3::Rz(0.2).unrotate(kField) + Vector3(0.02, 0.0, -0.01), kField,
-      1e-4 * TGEqF::Covariance3::Identity());
+      Rot3::Rz(0.2).unrotate(referenceField()) + Vector3(0.02, 0.0, -0.01),
+      referenceField(), 1e-4 * TGEqF::Covariance3::Identity());
 
   EXPECT(!filter.attitude().equals(Rot3::Identity(), 1e-3));
   EXPECT(filter.biasMag().norm() > 1e-3);
@@ -1044,7 +1045,7 @@ TEST(TGEqF, MagUpdateOnlyCorrectsAttitudeAndMagBias) {
 // setMagJacobian() selects the output matrix. Away from convergence C0 and
 // C* differ, so the two modes give different corrections.
 TEST(TGEqF, MagJacobianModeSelectsTheOutputMatrix) {
-  const Vector3 z_mag = Rot3::Rz(M_PI / 2 + 0.3).unrotate(kField);
+  const Vector3 z_mag = Rot3::Rz(M_PI / 2 + 0.3).unrotate(referenceField());
   const TGEqF::Covariance3 R_mag = 1e-4 * TGEqF::Covariance3::Identity();
 
   TGEqF with_cstar(State::identity(), fixture::defaultSigma(),
@@ -1053,8 +1054,8 @@ TEST(TGEqF, MagJacobianModeSelectsTheOutputMatrix) {
                 fixture::rotatedX0());
   with_c0.setMagJacobian(TGEqF::MagJacobian::C0);
 
-  with_cstar.updateMagnetometer(z_mag, kField, R_mag);
-  with_c0.updateMagnetometer(z_mag, kField, R_mag);
+  with_cstar.updateMagnetometer(z_mag, referenceField(), R_mag);
+  with_c0.updateMagnetometer(z_mag, referenceField(), R_mag);
 
   EXPECT(!traits<State>::Equals(with_cstar.state(), with_c0.state(), 1e-6));
 }
@@ -1080,7 +1081,7 @@ TGEqF runWithoutMagUpdates(double mag_bias_variance) {
   nz.mag_bias_rw = Vector3::Constant(1e-5);
   for (int step = 0; step < 20; ++step) {
     filter.propagate(Vector3(0.05, -0.02, 0.2), Vector3(0.3, -0.1, 9.9),
-                     fixture::kGravity, nz, 0.05);
+                     fixture::testGravity(), nz, 0.05);
   }
   filter.updateDvl(Vector3(2.0, 0.1, -0.05),
                    1e-3 * TGEqF::Covariance3::Identity());
@@ -1110,6 +1111,77 @@ TEST(TGEqF, NavigationIsUnaffectedByTheMagBlockWithoutMagUpdates) {
 }
 
 }  // namespace decoupling
+/* ************************************************************************* */
+
+/* ************************************************************************* */
+namespace initial_covariance {
+
+using fixture::Vector21;
+using Vector18 = Eigen::Matrix<double, 18, 1>;
+using Cov18 = TGEqF::Covariance18;
+
+// Dense, anisotropic prior sigma_i sigma_j 0.5^|i-j|: with cross-covariances
+// between every pair of blocks, each block of J, including the sign of the bias
+// columns, shows up in J Sigma J^T.
+Cov18 densePrior() {
+  Cov18 Sigma;
+  for (int i = 0; i < 18; ++i) {
+    for (int j = 0; j < 18; ++j) {
+      Sigma(i, j) = 0.01 * (1.0 + 0.2 * i) * (1.0 + 0.2 * j) *
+                    std::pow(0.5, std::abs(i - j));
+    }
+  }
+  return Sigma;
+}
+
+// An estimate with a rotated attitude and large biases, including b_v and bm,
+// so every coupling in ad(b0) and [bm0]x is visible.
+State rotatedEstimate() {
+  Eigen::Matrix<double, 3, 2> vp;
+  vp.col(0) = Vector3(1.0, -0.7, 0.2);
+  vp.col(1) = Vector3(5.0, 3.0, -2.0);
+  State xi;
+  xi.T = ExtendedPose3<2>(Rot3::RzRyRx(0.3, -0.4, 1.9), vp);
+  xi.b << 0.2, -0.3, 0.15, 0.5, -0.4, 0.3, 0.1, 0.2, -0.1;
+  xi.bm = Vector3(0.3, -0.2, 0.25);
+  return xi;
+}
+
+// The truth at navigation error d from xi0: R = Exp(dtheta) R0, v = v0 + dv,
+// p = p0 + dp, b = b0 + db, bm = bm0 + db_m; b_v has no navigation error.
+State perturb(const State& xi0, const Vector18& d) {
+  Eigen::Matrix<double, 3, 2> vp;
+  vp.col(0) = xi0.T.x(0) + d.segment<3>(3);
+  vp.col(1) = xi0.T.x(1) + d.segment<3>(6);
+  State xi;
+  xi.T = ExtendedPose3<2>(Rot3::Expmap(d.segment<3>(0)) * xi0.T.rotation(), vp);
+  xi.b = xi0.b;
+  xi.b.head<6>() += d.segment<6>(9);
+  xi.bm = xi0.bm + d.segment<3>(15);
+  return xi;
+}
+
+// initialCovariance is J Sigma J^T for J the 21x18 derivative of
+// Local(xi0, xi) with respect to the navigation error, plus the virtual-bias
+// prior.
+TEST(TGEqF, InitialCovarianceTransportsNavigationErrors) {
+  const State xi0 = rotatedEstimate();
+  const std::function<Vector21(const Vector18&)> local =
+      [&](const Vector18& d) {
+        return traits<State>::Local(xi0, perturb(xi0, d));
+      };
+  const Eigen::Matrix<double, 21, 18> J =
+      numericalDerivative11<Vector21, Vector18>(local, Vector18::Zero());
+  TGEqF::Covariance21 expected = J * densePrior() * J.transpose();
+  expected.block<3, 3>(15, 15) += TGEqF::kVirtualBiasInitialSigma *
+                                  TGEqF::kVirtualBiasInitialSigma *
+                                  Eigen::Matrix3d::Identity();
+  EXPECT(assert_equal((Matrix)expected,
+                      (Matrix)TGEqF::initialCovariance(xi0, densePrior()),
+                      1e-8));
+}
+
+}  // namespace initial_covariance
 /* ************************************************************************* */
 
 /* ************************************************************************* */

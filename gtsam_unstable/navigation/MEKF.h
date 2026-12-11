@@ -103,7 +103,6 @@ class GTSAM_UNSTABLE_EXPORT MEKF : public gtsam::ManifoldEKF<MEKFState> {
  public:
   using Base = gtsam::ManifoldEKF<MEKFState>;
   using Covariance = Eigen::Matrix<double, 18, 18>;
-  using Covariance15 = Eigen::Matrix<double, 15, 15>;
   using Covariance3 = Eigen::Matrix<double, 3, 3>;
   using Covariance1 = Eigen::Matrix<double, 1, 1>;
 
@@ -111,12 +110,23 @@ class GTSAM_UNSTABLE_EXPORT MEKF : public gtsam::ManifoldEKF<MEKFState> {
   /// depth update, large enough that the update leaves x and y untouched.
   static constexpr double kDefaultHorizontalVariance = 1e6;
 
+  /// @param X0 initial state.
+  /// @param P0 initial covariance in the MEKF chart at X0, whose attitude
+  ///           error is body-frame (see initialCovariance for a physical
+  ///           prior).
   MEKF(const MEKFState& X0, const Covariance& P0);
 
-  /// Block-diagonal initial covariance: the 15 navigation and IMU-bias states
-  /// [R v p bg ba] from Sigma_nav, then the magnetometer bias.
-  static Covariance initialCovariance(const Covariance15& Sigma_nav,
-                                      const Covariance3& Sigma_mag_bias);
+  /**
+   * Express a prior over navigation errors in the MEKF chart at X0. The
+   * navigation error [dtheta, dv, dp, db_omega, db_accel, db_mag] relates the
+   * true state to the estimate X0 by R = Exp(dtheta) R0 (a world-frame
+   * rotation), v = v0 + dv, p = p0 + dp and b = b0 + db, so Sigma_navigation
+   * is stated in physical units on world axes. The MEKF chart differs only in
+   * its attitude error, R = R0 Exp(delta), so the result is J Sigma J^T with
+   * J = diag(R0^T, I, I, I, I, I).
+   */
+  static Covariance initialCovariance(const MEKFState& X0,
+                                      const Covariance& Sigma_navigation);
 
   /**
    * Strapdown predict + finite-diff F; P <- F P F^T + Qc dt.
@@ -213,12 +223,6 @@ class GTSAM_UNSTABLE_EXPORT MEKF : public gtsam::ManifoldEKF<MEKFState> {
    * TGEqF::resetMatrix.
    */
   static Jacobian resetJacobian(const TangentVector& eta);
-
- private:
-  /// Kalman update in the current chart followed by the covariance reset
-  /// P <- B P B^T with B = resetJacobian(eta).
-  void updateWithReset(const gtsam::Vector& prediction, const gtsam::Matrix& H,
-                       const gtsam::Vector& z, const gtsam::Matrix& R);
 };
 
 }  // namespace mekf

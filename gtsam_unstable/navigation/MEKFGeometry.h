@@ -70,8 +70,14 @@ struct GTSAM_UNSTABLE_EXPORT traits<mekf::MEKFState> {
   static constexpr int dimension = mekf::MEKFState::dimension;
   static int GetDimension(const mekf::MEKFState&) { return dimension; }
 
-  static mekf::MEKFState Retract(const mekf::MEKFState& xi,
-                                 const TangentVector& delta);
+  /**
+   * Apply a right-multiplicative attitude correction and additive vector
+   * corrections, with Jacobians for the starting state H1 and increment H2.
+   */
+  static mekf::MEKFState Retract(
+      const mekf::MEKFState& xi, const TangentVector& delta,
+      OptionalJacobian<dimension, dimension> H1 = {},
+      OptionalJacobian<dimension, dimension> H2 = {});
   static TangentVector Local(const mekf::MEKFState& xi_ref,
                              const mekf::MEKFState& xi);
 

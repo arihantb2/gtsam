@@ -334,13 +334,23 @@ TGEqF::MatrixM leftJacobianG(const TGEqF::TangentVector& gamma) {
 }  // namespace
 
 TGEqF::Covariance21 TGEqF::initialCovariance(
-    const Covariance15& Sigma_physical, const Covariance3& Sigma_mag_bias) {
-  Covariance21 Sigma0 = Covariance21::Zero();
-  Sigma0.topLeftCorner<15, 15>() = Sigma_physical;
-  Sigma0.block<3, 3>(15, 15) = kVirtualBiasInitialSigma *
-                               kVirtualBiasInitialSigma *
-                               Covariance3::Identity();
-  Sigma0.bottomRightCorner<3, 3>() = Sigma_mag_bias;
+    const State& xi_hat0, const Covariance18& Sigma_navigation) {
+  const Matrix3 Rt = xi_hat0.T.rotation().matrix().transpose();
+  Matrix9 N = Matrix9::Zero();
+  for (int block : {0, 3, 6}) {
+    N.block<3, 3>(block, block) = Rt;
+  }
+  Eigen::Matrix<double, 21, 18> J = Eigen::Matrix<double, 21, 18>::Zero();
+  J.topLeftCorner<9, 9>() = N;
+  J.block<9, 9>(9, 0) = ExtendedPose3<2>::adjointMap(xi_hat0.b) * N;
+  J.block<6, 6>(9, 9) = -Matrix6::Identity();
+  J.block<3, 3>(18, 0) = gtsam::skewSymmetric(xi_hat0.bm) * Rt;
+  J.block<3, 3>(18, 15) = -Matrix3::Identity();
+
+  Covariance21 Sigma0 = J * Sigma_navigation * J.transpose();
+  Sigma0.block<3, 3>(15, 15) += kVirtualBiasInitialSigma *
+                                kVirtualBiasInitialSigma *
+                                Covariance3::Identity();
   return Sigma0;
 }
 

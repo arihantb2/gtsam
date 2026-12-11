@@ -24,7 +24,7 @@ constexpr double kTolL = 1e-7;
 using Tangent = State::TangentVector;
 
 /// Reference field in the global frame (normalized units).
-const Vector3 kField(0.4, 0.05, 0.9);
+Vector3 referenceField() { return Vector3(0.4, 0.05, 0.9); }
 
 bool veq(const Vector3& a, const Vector3& b, double tol = kTol) {
   return assert_equal((Vector)a, (Vector)b, tol);
@@ -110,9 +110,9 @@ TEST(MagnetometerOutput, IsEquivariant) {
   for (const TGMagElement& X : {TGMagElement::Identity(), fixture::makeX(),
                                 TGMagElement::Expmap(logX)}) {
     EXPECT(fixture::veq(
-        MagnetometerMeasurement::predict(phi(X, xi), fixture::kField),
+        MagnetometerMeasurement::predict(phi(X, xi), fixture::referenceField()),
         MagnetometerMeasurement::outputAction(
-            X, MagnetometerMeasurement::predict(xi, fixture::kField)),
+            X, MagnetometerMeasurement::predict(xi, fixture::referenceField())),
         fixture::kTolL));
   }
 }
@@ -138,9 +138,9 @@ namespace output_matrix {
 
 // The reference output at the identity origin is the reference field itself.
 TEST(MagnetometerOutput, ReferenceOutputIsTheField) {
-  EXPECT(fixture::veq(
-      fixture::kField,
-      MagnetometerMeasurement::predict(State::identity(), fixture::kField)));
+  EXPECT(fixture::veq(fixture::referenceField(),
+                      MagnetometerMeasurement::predict(
+                          State::identity(), fixture::referenceField())));
 }
 
 // C0 is the chart derivative of the output map at the reference state,
@@ -150,13 +150,14 @@ TEST(MagnetometerOutput, C0MatchesNumerical) {
   const Eigen::Matrix<double, 3, 21> H_num =
       numericalDerivative11<Vector3, State>(
           [](const State& x) {
-            return MagnetometerMeasurement::predict(x, fixture::kField);
+            return MagnetometerMeasurement::predict(x,
+                                                    fixture::referenceField());
           },
           xi_ref);
 
-  EXPECT(assert_equal(
-      (Matrix)MagnetometerMeasurement::jacobianC0(xi_ref, fixture::kField),
-      (Matrix)H_num, 1e-5));
+  EXPECT(assert_equal((Matrix)MagnetometerMeasurement::jacobianC0(
+                          xi_ref, fixture::referenceField()),
+                      (Matrix)H_num, 1e-5));
 }
 
 // At convergence the transported measurement is the origin output itself, so
@@ -164,14 +165,14 @@ TEST(MagnetometerOutput, C0MatchesNumerical) {
 TEST(MagnetometerOutput, CstarMeetsC0AtConvergence) {
   const State xi_ref = fixture::makeXi();
   const TGMagElement g = fixture::makeX();
-  const Vector3 z =
-      MagnetometerMeasurement::predict(phi(g, xi_ref), fixture::kField);
+  const Vector3 z = MagnetometerMeasurement::predict(phi(g, xi_ref),
+                                                     fixture::referenceField());
 
-  EXPECT(assert_equal(
-      (Matrix)MagnetometerMeasurement::jacobianC0(xi_ref, fixture::kField),
-      (Matrix)MagnetometerMeasurement::jacobianCstar(xi_ref, g, fixture::kField,
-                                                     z),
-      fixture::kTol));
+  EXPECT(assert_equal((Matrix)MagnetometerMeasurement::jacobianC0(
+                          xi_ref, fixture::referenceField()),
+                      (Matrix)MagnetometerMeasurement::jacobianCstar(
+                          xi_ref, g, fixture::referenceField(), z),
+                      fixture::kTol));
 }
 
 // The attitude block is m^ at convergence, whose null space is the field
@@ -179,12 +180,14 @@ TEST(MagnetometerOutput, CstarMeetsC0AtConvergence) {
 TEST(MagnetometerOutput, AttitudeBlockIsBlindToRotationAboutTheField) {
   const State xi_ref = State::identity();
   const TGMagElement g = fixture::makeX();
-  const Vector3 z =
-      MagnetometerMeasurement::predict(phi(g, xi_ref), fixture::kField);
+  const Vector3 z = MagnetometerMeasurement::predict(phi(g, xi_ref),
+                                                     fixture::referenceField());
   const Eigen::Matrix<double, 3, 21> Cstar =
-      MagnetometerMeasurement::jacobianCstar(xi_ref, g, fixture::kField, z);
+      MagnetometerMeasurement::jacobianCstar(xi_ref, g,
+                                             fixture::referenceField(), z);
 
-  EXPECT(fixture::veq(Vector3::Zero(), Cstar.leftCols<3>() * fixture::kField));
+  EXPECT(fixture::veq(Vector3::Zero(),
+                      Cstar.leftCols<3>() * fixture::referenceField()));
   EXPECT((Cstar.leftCols<3>() * Vector3::UnitZ()).norm() > 0.1);
 }
 
@@ -194,31 +197,33 @@ TEST(MagnetometerOutput, AttitudeBlockIsBlindToRotationAboutTheField) {
 /* ************************************************************************* */
 namespace accuracy {
 
-const State kXiRef = fixture::makeXi();
-const TGMagElement kG = fixture::makeX();
-
 /// Body-frame field the true state at eps reports to the filter.
 Vector3 measurementAt(const fixture::Tangent& eps) {
   return MagnetometerMeasurement::predict(
-      phi(kG, traits<State>::Retract(kXiRef, eps)), fixture::kField);
+      phi(fixture::makeX(), traits<State>::Retract(fixture::makeXi(), eps)),
+      fixture::referenceField());
 }
 
 /// The residual TGEqF::updateMagnetometer linearizes: the pulled-back
 /// measurement against the reference output, as a function of the error.
 Vector3 residual(const fixture::Tangent& eps) {
-  return MagnetometerMeasurement::inverseOutputAction(kG, measurementAt(eps)) -
-         MagnetometerMeasurement::predict(kXiRef, fixture::kField);
+  return MagnetometerMeasurement::inverseOutputAction(fixture::makeX(),
+                                                      measurementAt(eps)) -
+         MagnetometerMeasurement::predict(fixture::makeXi(),
+                                          fixture::referenceField());
 }
 
 double errorC0(const fixture::Tangent& eps) {
-  return (residual(eps) -
-          MagnetometerMeasurement::jacobianC0(kXiRef, fixture::kField) * eps)
+  return (residual(eps) - MagnetometerMeasurement::jacobianC0(
+                              fixture::makeXi(), fixture::referenceField()) *
+                              eps)
       .norm();
 }
 
 double errorCstar(const fixture::Tangent& eps) {
   return (residual(eps) - MagnetometerMeasurement::jacobianCstar(
-                              kXiRef, kG, fixture::kField, measurementAt(eps)) *
+                              fixture::makeXi(), fixture::makeX(),
+                              fixture::referenceField(), measurementAt(eps)) *
                               eps)
       .norm();
 }

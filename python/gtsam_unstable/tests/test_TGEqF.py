@@ -28,14 +28,9 @@ Z_INDEX = 8
 
 
 def physical_covariance():
-    """15x15 initial covariance over [R, v, p, b_w, b_a]."""
+    """18x18 initial covariance over [R, v, p, b_w, b_a, b_m]."""
     return np.diag([0.05**2] * 3 + [0.1**2] * 3 + [0.2**2] * 3 +
-                   [1e-3**2] * 3 + [1e-2**2] * 3)
-
-
-def mag_bias_covariance():
-    """3x3 initial covariance of the magnetometer hard-iron bias."""
-    return 0.05**2 * np.eye(3)
+                   [1e-3**2] * 3 + [1e-2**2] * 3 + [0.05**2] * 3)
 
 
 def imu_noise():
@@ -53,17 +48,18 @@ class TestTGEqF(GtsamTestCase):
 
     def setUp(self):
         self.xi_ref = tgeqf.State.identity()
-        self.Sigma0 = tgeqf.TGEqF.initialCovariance(physical_covariance(),
-                                                    mag_bias_covariance())
+        self.Sigma0 = tgeqf.TGEqF.initialCovariance(
+            self.xi_ref, physical_covariance())
         self.filter = tgeqf.TGEqF(self.xi_ref, self.Sigma0)
 
     def test_initial_covariance(self):
-        """initialCovariance places the virtual-bias block between the 15x15
-        physical block and the magnetometer-bias block."""
+        """At the identity estimate a diagonal prior keeps its navigation and
+        magnetometer-bias blocks, with the virtual-bias block between them."""
         self.assertEqual(self.Sigma0.shape, (21, 21))
-        np.testing.assert_allclose(self.Sigma0[:15, :15], physical_covariance())
+        np.testing.assert_allclose(self.Sigma0[:15, :15],
+                                   physical_covariance()[:15, :15])
         np.testing.assert_allclose(self.Sigma0[MAG_BIAS, MAG_BIAS],
-                                   mag_bias_covariance())
+                                   physical_covariance()[15:, 15:])
         np.testing.assert_allclose(self.Sigma0, self.Sigma0.T)
 
     def test_construction(self):
